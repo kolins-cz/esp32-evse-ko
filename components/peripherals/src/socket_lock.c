@@ -52,6 +52,32 @@ static bool is_locked(void)
     return gpio_get_level(board_config.socket_lock.detection_gpio) == detection_high;
 }
 
+// an electromagnet holds only while powered, so it stays on after locking and detection is read without switching it off
+static void operate_electromagnet(uint32_t notification, uint8_t* attempt)
+{
+    bool lock = !(notification & (UNLOCK_BIT | REPEAT_UNLOCK_BIT));
+
+    if (lock && (notification & LOCK_BIT)) {
+        vTaskDelay(pdMS_TO_TICKS(LOCK_DELAY));  // delay before first lock attempt
+    }
+    gpio_set_level(board_config.socket_lock.gpios[BOARD_CFG_SOCKET_LOCK_GPIO_A], lock);
+    gpio_set_level(board_config.socket_lock.gpios[BOARD_CFG_SOCKET_LOCK_GPIO_B], 0);
+    vTaskDelay(pdMS_TO_TICKS(operating_time + board_config.socket_lock.detection_delay));
+
+    if ((gpio_get_level(board_config.socket_lock.detection_gpio) == detection_high) == lock) {
+        ESP_LOGI(TAG, "%s OK", lock ? "Lock" : "Unlock");
+        status = SOCKET_LOCK_STATUS_IDLE;
+    } else if (*attempt > 1) {
+        ESP_LOGW(TAG, "Not %s yet, repeating...", lock ? "locked" : "unlocked");
+        (*attempt)--;
+        xTaskNotify(socket_lock_task, lock ? REPEAT_LOCK_BIT : REPEAT_UNLOCK_BIT, eSetBits);
+    } else {
+        ESP_LOGE(TAG, "Not %s", lock ? "locked" : "unlocked");
+        status = lock ? SOCKET_LOCK_STATUS_LOCKING_FAIL : SOCKET_LOCK_STATUS_UNLOCKING_FAIL;
+        gpio_set_level(board_config.socket_lock.gpios[BOARD_CFG_SOCKET_LOCK_GPIO_A], 0);
+    }
+}
+
 static void socket_lock_task_func(void* param)
 {
     uint32_t notification;
@@ -65,7 +91,9 @@ static void socket_lock_task_func(void* param)
                 attempt = retry_count;
             }
 
-            if (notification & (UNLOCK_BIT | REPEAT_UNLOCK_BIT)) {
+            if (board_config.socket_lock.type == BOARD_CFG_SOCKET_LOCK_TYPE_ELECTROMAGNET) {
+                operate_electromagnet(notification, &attempt);
+            } else if (notification & (UNLOCK_BIT | REPEAT_UNLOCK_BIT)) {
                 gpio_set_level(board_config.socket_lock.gpios[BOARD_CFG_SOCKET_LOCK_GPIO_A], 0);
                 gpio_set_level(board_config.socket_lock.gpios[BOARD_CFG_SOCKET_LOCK_GPIO_B], 1);
                 vTaskDelay(pdMS_TO_TICKS(operating_time));
