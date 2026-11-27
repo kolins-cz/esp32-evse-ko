@@ -4,9 +4,10 @@
 #include "lauxlib.h"
 #include "lua.h"
 
-#define ENERGY_METER_NONE    0
-#define ENERGY_METER_CUR     1
-#define ENERGY_METER_CUR_VLT 2
+#define ENERGY_METER_NONE     0
+#define ENERGY_METER_CUR      1
+#define ENERGY_METER_CUR_VLT  2
+#define ENERGY_METER_EXTERNAL 3
 
 int luaopen_board_config(lua_State* L)
 {
@@ -20,6 +21,9 @@ int luaopen_board_config(lua_State* L)
 
     lua_pushinteger(L, ENERGY_METER_CUR_VLT);
     lua_setfield(L, -2, "ENERGYMETERCURVLT");
+
+    lua_pushinteger(L, ENERGY_METER_EXTERNAL);
+    lua_setfield(L, -2, "ENERGYMETEREXTERNAL");
 
     lua_pushinteger(L, BOARD_CFG_SERIAL_TYPE_NONE);
     lua_setfield(L, -2, "SERIALTYPENONE");
@@ -44,7 +48,10 @@ int luaopen_board_config(lua_State* L)
 
     int energy_meter = ENERGY_METER_NONE;
     bool energy_meter_three_phases = false;
-    if (board_cfg_is_energy_meter_cur(board_config)) {
+    if (board_cfg_is_energy_meter_external(board_config)) {
+        energy_meter = ENERGY_METER_EXTERNAL;
+        energy_meter_three_phases = true;
+    } else if (board_cfg_is_energy_meter_cur(board_config)) {
         if (board_cfg_is_energy_meter_vlt(board_config)) {
             energy_meter = ENERGY_METER_CUR_VLT;
             energy_meter_three_phases = board_cfg_is_energy_meter_cur_3p(board_config) && board_cfg_is_energy_meter_vlt_3p(board_config);

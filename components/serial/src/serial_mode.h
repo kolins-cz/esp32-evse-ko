@@ -1,11 +1,12 @@
 #ifndef SERIAL_MODE_H_
 #define SERIAL_MODE_H_
 
-#define SERIAL_MODE_AT_NAME      "at"
-#define SERIAL_MODE_LOG_NAME     "log"
-#define SERIAL_MODE_NEXTION_NAME "nextion"
-#define SERIAL_MODE_MODBUS_NAME  "modbus"
-#define SERIAL_MODE_SCRIPT_NAME  "script"
+#define SERIAL_MODE_AT_NAME           "at"
+#define SERIAL_MODE_LOG_NAME          "log"
+#define SERIAL_MODE_NEXTION_NAME      "nextion"
+#define SERIAL_MODE_MODBUS_NAME       "modbus"
+#define SERIAL_MODE_ENERGY_METER_NAME "energy-meter"
+#define SERIAL_MODE_SCRIPT_NAME       "script"
 
 #define SEIAL_MODE_NAME_SIZE 16
 

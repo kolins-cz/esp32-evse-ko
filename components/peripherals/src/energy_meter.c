@@ -12,12 +12,14 @@
 
 #include "adc.h"
 #include "board_config.h"
+#include "energy_meter_external.h"
 
 #define NVS_NAMESPACE         "evse_emeter"
 #define NVS_MODE              "mode"
 #define NVS_AC_VOLTAGE        "ac_voltage"
 #define NVS_THREE_PHASES      "three_phases"
 #define NVS_TOTAL_CONSUMPTION "t_consumption"
+#define NVS_TOTAL_FRACTION    "t_fraction_mwh"
 
 #define ZERO_FIX   5000
 #define MEASURE_US 40000  // 2 periods at 50Hz
@@ -55,6 +57,64 @@ static float vlt_sens_zero[3] = { 0, 0, 0 };
 static int64_t prev_time = 0;
 
 static void (*measure_fn)(uint32_t delta_ms, uint16_t charging_current);
+
+static portMUX_TYPE external_mutex = portMUX_INITIALIZER_UNLOCKED;
+static energy_meter_external_t external_meter;
+static double total_fraction_wh;
+
+void energy_meter_update_external(const energy_meter_reading_t* reading)
+{
+    if (mode != ENERGY_METER_MODE_EXTERNAL) return;
+    int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&external_mutex);
+    bool was_fault = external_meter.counter_fault;
+    energy_meter_external_update(&external_meter, reading, now);
+    bool counter_fault = external_meter.counter_fault;
+    portEXIT_CRITICAL(&external_mutex);
+    if (counter_fault && !was_fault) ESP_LOGE(TAG, "External meter energy counter decreased; metering stopped until reboot, check the meter");
+}
+
+bool energy_meter_is_error(void)
+{
+    if (mode != ENERGY_METER_MODE_EXTERNAL) return false;
+    int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&external_mutex);
+    bool error = energy_meter_external_error(&external_meter, now, board_config.energy_meter.external.stale_timeout);
+    portEXIT_CRITICAL(&external_mutex);
+    return error;
+}
+
+static void process_external(bool charging, uint32_t delta_ms)
+{
+    double completed_wh = 0;
+    bool completed;
+    int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&external_mutex);
+    completed = energy_meter_external_process(&external_meter, now, board_config.energy_meter.external.stale_timeout);
+    if (completed) completed_wh = external_meter.consumption_wh;
+    bool ready = energy_meter_external_ready(&external_meter, now, board_config.energy_meter.external.stale_timeout);
+    if (has_session && external_meter.session == ENERGY_METER_EXTERNAL_IDLE && ready) energy_meter_external_start(&external_meter);
+    if (ready) {
+        memcpy(vlt, external_meter.reading.voltage, sizeof(vlt));
+        memcpy(cur, external_meter.reading.current, sizeof(cur));
+        power = external_meter.reading.power;
+    } else {
+        memset(vlt, 0, sizeof(vlt));
+        memset(cur, 0, sizeof(cur));
+        power = 0;
+    }
+    portEXIT_CRITICAL(&external_mutex);
+    if (charging) charging_time += delta_ms;
+    if (completed) {
+        double energy_wh = completed_wh + total_fraction_wh;
+        uint64_t whole_wh = floor(energy_wh);
+        total_consumption += whole_wh;
+        total_fraction_wh = energy_wh - whole_wh;
+        nvs_set_u64(nvs, NVS_TOTAL_CONSUMPTION, total_consumption);
+        nvs_set_u32(nvs, NVS_TOTAL_FRACTION, total_fraction_wh * 1000);
+        nvs_commit(nvs);
+    }
+}
 
 static void set_calc_va_power(uint32_t delta_ms)
 {
@@ -314,6 +374,18 @@ void energy_meter_init(void)
     }
 
     nvs_get_u64(nvs, NVS_TOTAL_CONSUMPTION, &total_consumption);
+    uint32_t fraction_mwh = 0;
+    nvs_get_u32(nvs, NVS_TOTAL_FRACTION, &fraction_mwh);
+    total_fraction_wh = fraction_mwh / 1000.0;
+    if (board_cfg_is_energy_meter_external(board_config)) {
+        mode = ENERGY_METER_MODE_EXTERNAL;
+        three_phases = true;
+        return;
+    }
+    if (mode == ENERGY_METER_MODE_EXTERNAL) {
+        mode = ENERGY_METER_MODE_DUMMY;
+        measure_fn = get_measure_fn(mode);
+    }
 
     if (board_cfg_is_energy_meter_cur(board_config)) {
         ESP_ERROR_CHECK(adc_oneshot_config_channel(adc_handle, board_config.energy_meter.cur_adc_channel[BOARD_CFG_ENERGY_METER_ADC_CHANNEL_L1], &config));
@@ -357,6 +429,11 @@ esp_err_t energy_meter_set_mode(energy_meter_mode_t _mode)
         ESP_LOGE(TAG, "Mode out of range");
         return ESP_ERR_INVALID_ARG;
     }
+
+    if (board_cfg_is_energy_meter_external(board_config)) {
+        return _mode == ENERGY_METER_MODE_EXTERNAL ? ESP_OK : ESP_ERR_NOT_SUPPORTED;
+    }
+    if (_mode == ENERGY_METER_MODE_EXTERNAL) return ESP_ERR_NOT_SUPPORTED;
 
     if (!board_cfg_is_energy_meter_cur(board_config) && _mode != ENERGY_METER_MODE_DUMMY) {
         ESP_LOGE(TAG, "Unsupported mode");
@@ -402,6 +479,7 @@ bool energy_meter_is_three_phases(void)
 
 void energy_meter_set_three_phases(bool _three_phases)
 {
+    if (mode == ENERGY_METER_MODE_EXTERNAL) return;
     three_phases = _three_phases;
     nvs_set_u8(nvs, NVS_THREE_PHASES, three_phases);
     nvs_commit(nvs);
@@ -413,6 +491,11 @@ void energy_meter_start_session(void)
         ESP_LOGI(TAG, "Start session");
         start_time = esp_timer_get_time();
         has_session = true;
+        if (mode == ENERGY_METER_MODE_EXTERNAL) {
+            portENTER_CRITICAL(&external_mutex);
+            if (energy_meter_external_ready(&external_meter, start_time, board_config.energy_meter.external.stale_timeout)) energy_meter_external_start(&external_meter);
+            portEXIT_CRITICAL(&external_mutex);
+        }
     }
 }
 
@@ -421,8 +504,15 @@ void energy_meter_stop_session(void)
     if (has_session) {
         ESP_LOGI(TAG, "Stop session");
 
-        total_consumption += consumption / 3600;
-        nvs_set_u64(nvs, NVS_TOTAL_CONSUMPTION, total_consumption);
+        if (mode == ENERGY_METER_MODE_EXTERNAL) {
+            int64_t now = esp_timer_get_time();
+            portENTER_CRITICAL(&external_mutex);
+            energy_meter_external_stop(&external_meter, now + (int64_t)board_config.energy_meter.external.poll_interval * 1000);
+            portEXIT_CRITICAL(&external_mutex);
+        } else {
+            total_consumption += consumption / 3600;
+            nvs_set_u64(nvs, NVS_TOTAL_CONSUMPTION, total_consumption);
+        }
 
         start_time = 0;
         consumption = 0;
@@ -435,6 +525,12 @@ void energy_meter_process(bool charging, uint16_t charging_current)
 {
     int64_t now = esp_timer_get_time();
     uint32_t delta_ms = (now - prev_time) / 1000;
+
+    if (mode == ENERGY_METER_MODE_EXTERNAL) {
+        process_external(charging, delta_ms);
+        prev_time = now;
+        return;
+    }
 
     if (charging) {
         (*measure_fn)(delta_ms, charging_current);
@@ -450,6 +546,13 @@ void energy_meter_process(bool charging, uint16_t charging_current)
 
 uint16_t energy_meter_get_power(void)
 {
+    if (mode == ENERGY_METER_MODE_EXTERNAL) {
+        int64_t now = esp_timer_get_time();
+        portENTER_CRITICAL(&external_mutex);
+        uint16_t measured_power = energy_meter_external_ready(&external_meter, now, board_config.energy_meter.external.stale_timeout) ? external_meter.reading.power : 0;
+        portEXIT_CRITICAL(&external_mutex);
+        return measured_power;
+    }
     return power;
 }
 
@@ -469,57 +572,105 @@ uint32_t energy_meter_get_charging_time(void)
 
 uint32_t energy_meter_get_consumption(void)
 {
+    if (mode == ENERGY_METER_MODE_EXTERNAL) {
+        portENTER_CRITICAL(&external_mutex);
+        double measured_wh = has_session && external_meter.session == ENERGY_METER_EXTERNAL_ACTIVE ? external_meter.consumption_wh : 0;
+        portEXIT_CRITICAL(&external_mutex);
+        return measured_wh > UINT32_MAX ? UINT32_MAX : (uint32_t)measured_wh;
+    }
     return consumption / 3600;
 }
 
 void energy_meter_get_voltage(float* voltage)
 {
+    if (mode == ENERGY_METER_MODE_EXTERNAL) portENTER_CRITICAL(&external_mutex);
     memcpy(voltage, vlt, sizeof(vlt));
+    if (mode == ENERGY_METER_MODE_EXTERNAL) portEXIT_CRITICAL(&external_mutex);
 }
 
 float energy_meter_get_l1_voltage(void)
 {
+    if (mode == ENERGY_METER_MODE_EXTERNAL) {
+        float voltage[3];
+        energy_meter_get_voltage(voltage);
+        return voltage[0];
+    }
     return vlt[0];
 }
 
 float energy_meter_get_l2_voltage(void)
 {
+    if (mode == ENERGY_METER_MODE_EXTERNAL) {
+        float voltage[3];
+        energy_meter_get_voltage(voltage);
+        return voltage[1];
+    }
     return vlt[1];
 }
 
 float energy_meter_get_l3_voltage(void)
 {
+    if (mode == ENERGY_METER_MODE_EXTERNAL) {
+        float voltage[3];
+        energy_meter_get_voltage(voltage);
+        return voltage[2];
+    }
     return vlt[2];
 }
 
 void energy_meter_get_current(float* current)
 {
+    if (mode == ENERGY_METER_MODE_EXTERNAL) portENTER_CRITICAL(&external_mutex);
     memcpy(current, cur, sizeof(cur));
+    if (mode == ENERGY_METER_MODE_EXTERNAL) portEXIT_CRITICAL(&external_mutex);
 }
 
 float energy_meter_get_l1_current(void)
 {
+    if (mode == ENERGY_METER_MODE_EXTERNAL) {
+        float current[3];
+        energy_meter_get_current(current);
+        return current[0];
+    }
     return cur[0];
 }
 
 float energy_meter_get_l2_current(void)
 {
+    if (mode == ENERGY_METER_MODE_EXTERNAL) {
+        float current[3];
+        energy_meter_get_current(current);
+        return current[1];
+    }
     return cur[1];
 }
 
 float energy_meter_get_l3_current(void)
 {
+    if (mode == ENERGY_METER_MODE_EXTERNAL) {
+        float current[3];
+        energy_meter_get_current(current);
+        return current[2];
+    }
     return cur[2];
 }
 
 uint64_t energy_meter_get_total_consumption(void)
 {
+    if (mode == ENERGY_METER_MODE_EXTERNAL) {
+        portENTER_CRITICAL(&external_mutex);
+        double measured_wh = external_meter.session != ENERGY_METER_EXTERNAL_IDLE ? external_meter.consumption_wh : 0;
+        portEXIT_CRITICAL(&external_mutex);
+        return total_consumption + (uint64_t)(measured_wh + total_fraction_wh);
+    }
     return total_consumption + consumption / 3600;
 }
 
 void energy_meter_reset_total_consumption(void)
 {
     total_consumption = 0;
+    total_fraction_wh = 0;
+    nvs_set_u32(nvs, NVS_TOTAL_FRACTION, 0);
     nvs_set_u64(nvs, NVS_TOTAL_CONSUMPTION, total_consumption);
 }
 
@@ -530,6 +681,8 @@ const char* energy_meter_mode_to_str(energy_meter_mode_t mode)
         return "cur";
     case ENERGY_METER_MODE_CUR_VLT:
         return "cur_vlt";
+    case ENERGY_METER_MODE_EXTERNAL:
+        return "external";
     default:
         return "dummy";
     }
@@ -537,6 +690,7 @@ const char* energy_meter_mode_to_str(energy_meter_mode_t mode)
 
 energy_meter_mode_t energy_meter_str_to_mode(const char* str)
 {
+    if (!strcmp(str, "external")) return ENERGY_METER_MODE_EXTERNAL;
     if (!strcmp(str, "cur")) {
         return ENERGY_METER_MODE_CUR;
     }

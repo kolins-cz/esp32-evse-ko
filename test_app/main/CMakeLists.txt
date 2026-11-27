@@ -5,9 +5,13 @@ set(embed_files
     "params.yaml"
     "board.yaml")
 
-idf_component_register(SRC_DIRS "."
+file(GLOB test_sources "*.c")
+list(APPEND test_sources "../../components/modbus/src/energy_meter_modbus_profile.c")
+list(APPEND test_sources "../../components/peripherals/src/energy_meter_external.c")
+
+idf_component_register(SRCS "${test_sources}"
                     INCLUDE_DIRS "."
-                    PRIV_INCLUDE_DIRS "../mocks/peripherals/include" "../../components/script/src"  "../../components/config/src"
+                    PRIV_INCLUDE_DIRS "../mocks/peripherals/include" "../../components/script/src"  "../../components/config/src" "../../components/modbus/src" "../../components/peripherals/src"
                     EMBED_FILES "${embed_files}"
                     REQUIRES cmock evse script config
                     PRIV_REQUIRES nvs_flash esp_netif esp_wifi littlefs vfs cjson mqtt lua

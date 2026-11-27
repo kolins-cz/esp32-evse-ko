@@ -220,8 +220,117 @@ TEST(config, custom)
     TEST_ASSERT_EQUAL_STRING("https://dzurikmiroslav.github.io/esp32-evse/ota/testing/esp32.json", config.ota.channels[1].path);
 }
 
+static esp_err_t parse_meter_config(const char* yaml, board_cfg_t* config)
+{
+    FILE* file = fopen("/usr/meter.yaml", "w+");
+    TEST_ASSERT_NOT_NULL(file);
+    fputs("serials:\n  - type: uart\n  - type: rs485\n    rxdGpio: 32\n    txdGpio: 25\n    rtsGpio: 33\n", file);
+    fputs(yaml, file);
+    rewind(file);
+    esp_err_t result = board_config_parse_file(file, config);
+    fclose(file);
+    remove("/usr/meter.yaml");
+    return result;
+}
+
+TEST(config, external_meter)
+{
+    board_cfg_t config;
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      parse_meter_config("energyMeter:\n"
+                                         "  external:\n"
+                                         "    model: inepro-pro380-mod\n"
+                                         "    serialPort: 1\n"
+                                         "    address: 42\n"
+                                         "serials:\n"
+                                         "  - type: uart\n"
+                                         "  - type: rs485\n"
+                                         "    rxdGpio: 32\n"
+                                         "    txdGpio: 25\n"
+                                         "    rtsGpio: 33\n",
+                                         &config));
+    TEST_ASSERT_TRUE(board_cfg_is_energy_meter_external(config));
+    TEST_ASSERT_FALSE(board_cfg_is_energy_meter_cur(config));
+    TEST_ASSERT_EQUAL(BOARD_CFG_ENERGY_METER_MODEL_INEPRO_PRO380_MOD, config.energy_meter.external.model);
+    TEST_ASSERT_EQUAL(1, config.energy_meter.external.serial_port);
+    TEST_ASSERT_EQUAL(42, config.energy_meter.external.address);
+    TEST_ASSERT_EQUAL(9600, config.energy_meter.external.baud_rate);
+    TEST_ASSERT_EQUAL(BOARD_CFG_SERIAL_PARITY_EVEN, config.energy_meter.external.parity);
+    TEST_ASSERT_EQUAL(1000, config.energy_meter.external.poll_interval);
+    TEST_ASSERT_EQUAL(300, config.energy_meter.external.response_timeout);
+    TEST_ASSERT_EQUAL(5000, config.energy_meter.external.stale_timeout);
+}
+
+TEST(config, external_meter_ignored)
+{
+    // every case is a complete block with exactly one defect that makes the meter unusable
+    const char* unusable[] = { "energyMeter:\n  external:\n    model: unknown\n    serialPort: 1\n    address: 1\n",
+                               "energyMeter:\n  external:\n    serialPort: 1\n    address: 1\n",
+                               "energyMeter:\n  external:\n    model: inepro-pro380-mod\n    address: 1\n",
+                               "energyMeter:\n  external:\n    model: inepro-pro380-mod\n    serialPort: 1\n",
+                               "energyMeter:\n  external:\n    model: inepro-pro380-mod\n    serialPort: 1\n    address: 0\n",
+                               "energyMeter:\n  external:\n    model: inepro-pro380-mod\n    serialPort: 1\n    address: 248\n",
+                               "energyMeter:\n  external:\n    model: inepro-pro380-mod\n    serialPort: 1\n    address: 257\n",
+                               "energyMeter:\n  external:\n    model: inepro-pro380-mod\n    serialPort: 1\n    address: 1junk\n",
+                               "energyMeter:\n  external:\n    model: inepro-pro380-mod\n    serialPort: -1\n    address: 1\n",
+                               "energyMeter:\n  external:\n    model: inepro-pro380-mod\n    serialPort: 0\n    address: 1\n",
+                               "energyMeter:\n  external:\n    model: inepro-pro380-mod\n    serialPort: 1\n    address: 1\n    pollInterval: 10000\n",
+                               "energyMeter:\n  external: {}\n" };
+    board_cfg_t config;
+    for (size_t index = 0; index < sizeof(unusable) / sizeof(unusable[0]); index++) {
+        TEST_ASSERT_EQUAL(ESP_OK, parse_meter_config(unusable[index], &config));
+        TEST_ASSERT_FALSE(board_cfg_is_energy_meter_external(config));
+    }
+
+    // an unusable external block leaves the internal meter alone
+    TEST_ASSERT_EQUAL(ESP_OK, parse_meter_config("energyMeter:\n  current:\n    adcChannels: [7]\n  external:\n    model: inepro-pro380-mod\n    address: 1\n", &config));
+    TEST_ASSERT_FALSE(board_cfg_is_energy_meter_external(config));
+    TEST_ASSERT_TRUE(board_cfg_is_energy_meter_cur(config));
+}
+
+TEST(config, external_meter_lenient)
+{
+    board_cfg_t config;
+
+    // bad optional values and unknown keys keep the defaults
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      parse_meter_config("energyMeter:\n  external:\n    model: inepro-pro380-mod\n    serialPort: 1\n    address: 1\n"
+                                         "    parity: invalid\n    pollInterval: 50\n    unexpected: 1\n",
+                                         &config));
+    TEST_ASSERT_TRUE(board_cfg_is_energy_meter_external(config));
+    TEST_ASSERT_EQUAL(BOARD_CFG_SERIAL_PARITY_EVEN, config.energy_meter.external.parity);
+    TEST_ASSERT_EQUAL(1000, config.energy_meter.external.poll_interval);
+
+    // a usable external meter replaces the internal one
+    TEST_ASSERT_EQUAL(
+        ESP_OK, parse_meter_config("energyMeter:\n  current:\n    adcChannels: [7]\n  external:\n    model: inepro-pro380-mod\n    serialPort: 1\n    address: 1\n", &config));
+    TEST_ASSERT_TRUE(board_cfg_is_energy_meter_external(config));
+    TEST_ASSERT_FALSE(board_cfg_is_energy_meter_cur(config));
+}
+
+TEST(config, external_meter_settings)
+{
+    board_cfg_t config;
+    TEST_ASSERT_EQUAL(ESP_OK,
+                      parse_meter_config("energyMeter:\n  external:\n"
+                                         "    model: inepro-pro380-mod\n    serialPort: 1\n    address: 247\n"
+                                         "    baudRate: 19200\n    parity: none\n    pollInterval: 500\n"
+                                         "    responseTimeout: 200\n    staleTimeout: 3000\n",
+                                         &config));
+    TEST_ASSERT_EQUAL(247, config.energy_meter.external.address);
+    TEST_ASSERT_EQUAL(19200, config.energy_meter.external.baud_rate);
+    TEST_ASSERT_EQUAL(BOARD_CFG_SERIAL_PARITY_NONE, config.energy_meter.external.parity);
+    TEST_ASSERT_EQUAL(500, config.energy_meter.external.poll_interval);
+    TEST_ASSERT_EQUAL(200, config.energy_meter.external.response_timeout);
+    TEST_ASSERT_EQUAL(3000, config.energy_meter.external.stale_timeout);
+}
+
 TEST_GROUP_RUNNER(config)
 {
     RUN_TEST_CASE(config, custom);
     RUN_TEST_CASE(config, minimal);
+    RUN_TEST_CASE(config, external_meter);
+    RUN_TEST_CASE(config, external_meter_ignored);
+    RUN_TEST_CASE(config, external_meter_lenient);
+    RUN_TEST_CASE(config, external_meter_settings);
 }
