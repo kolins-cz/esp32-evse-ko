@@ -363,7 +363,7 @@ esp_err_t energy_meter_set_mode(energy_meter_mode_t _mode)
         return ESP_ERR_NOT_SUPPORTED;
     }
 
-    if (!board_cfg_is_energy_meter_vlt(board_config) && mode == ENERGY_METER_MODE_CUR_VLT) {
+    if (!board_cfg_is_energy_meter_vlt(board_config) && _mode == ENERGY_METER_MODE_CUR_VLT) {
         ESP_LOGE(TAG, "Unsupported mode");
         return ESP_ERR_NOT_SUPPORTED;
     }
