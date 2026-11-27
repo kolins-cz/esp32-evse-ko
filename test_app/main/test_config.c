@@ -72,6 +72,7 @@ TEST(config, minimal)
     TEST_ASSERT_EQUAL(-1, board_config.socket_lock.detection_gpio);
     TEST_ASSERT_EQUAL(0, board_config.socket_lock.detection_delay);
     TEST_ASSERT_EQUAL(0, board_config.socket_lock.min_break_time);
+    TEST_ASSERT_EQUAL(BOARD_CFG_SOCKET_LOCK_TYPE_MOTOR, board_config.socket_lock.type);
 
     TEST_ASSERT_EQUAL(-1, board_config.energy_meter.cur_adc_channel[0]);
     TEST_ASSERT_EQUAL(-1, board_config.energy_meter.cur_adc_channel[1]);
@@ -160,6 +161,7 @@ TEST(config, custom)
     TEST_ASSERT_EQUAL(29, config.socket_lock.detection_gpio);
     TEST_ASSERT_EQUAL(1500, config.socket_lock.detection_delay);
     TEST_ASSERT_EQUAL(3000, config.socket_lock.min_break_time);
+    TEST_ASSERT_EQUAL(BOARD_CFG_SOCKET_LOCK_TYPE_ELECTROMAGNET, config.socket_lock.type);
 
     TEST_ASSERT_EQUAL(7, config.energy_meter.cur_adc_channel[0]);
     TEST_ASSERT_EQUAL(8, config.energy_meter.cur_adc_channel[1]);

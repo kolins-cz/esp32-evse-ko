@@ -38,6 +38,7 @@ socketLock:
   detectionGpio: 29
   detectionDelay: 1500
   minBreakTime: 3000
+  type: electromagnet
 
 rcm:
   gpio: 30

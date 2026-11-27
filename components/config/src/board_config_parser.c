@@ -65,6 +65,14 @@ static board_cfg_serial_type_t str_to_serial_type(const char* value)
     return BOARD_CFG_SERIAL_TYPE_NONE;
 }
 
+static board_cfg_socket_lock_type_t str_to_socket_lock_type(const char* value)
+{
+    if (!strcmp(value, "electromagnet")) {
+        return BOARD_CFG_SOCKET_LOCK_TYPE_ELECTROMAGNET;
+    }
+    return BOARD_CFG_SOCKET_LOCK_TYPE_MOTOR;
+}
+
 typedef enum {
     KEY_INVALID = -2,
     KEY_NONE = -1,
@@ -297,6 +305,7 @@ static bool set_key_value(board_cfg_t* config, const key_t* key, const int* seq_
             CASE_SET_VALUE(KEY_DETECTION_GPIO, socket_lock.detection_gpio, atoi);
             CASE_SET_VALUE(KEY_DETECTION_DELAY, socket_lock.detection_delay, atoi);
             CASE_SET_VALUE(KEY_MIN_BREAK_TIME, socket_lock.min_break_time, atoi);
+            CASE_SET_VALUE(KEY_TYPE, socket_lock.type, str_to_socket_lock_type);
             CASE_DEFAULT();
         }
         break;

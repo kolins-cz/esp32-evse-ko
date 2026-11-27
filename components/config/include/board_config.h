@@ -61,6 +61,11 @@ typedef enum {
     BOARD_CFG_SOCKET_LOCK_GPIO_MAX
 } board_cfg_socket_lock_gpio_t;
 
+typedef enum {
+    BOARD_CFG_SOCKET_LOCK_TYPE_MOTOR,
+    BOARD_CFG_SOCKET_LOCK_TYPE_ELECTROMAGNET
+} board_cfg_socket_lock_type_t;
+
 typedef struct {
     char name[BOARD_CFG_OTA_CHANNEL_NAME_SIZE];
     const char* path;
@@ -153,6 +158,7 @@ typedef struct {
         int8_t detection_gpio;
         uint16_t detection_delay;
         uint16_t min_break_time;
+        board_cfg_socket_lock_type_t type;
     } socket_lock;
 
     struct rcm_s {

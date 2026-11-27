@@ -272,6 +272,15 @@
                 "minBreakTime": {
                     "type": "integer",
                     "description": "Min break time for repeated locking/unlocking in ms"
+                },
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "motor",
+                        "electromagnet"
+                    ],
+                    "default": "motor",
+                    "description": "Lock actuator type, a motor is pulsed to move the latch, an electromagnet is kept powered on gpio A while locked"
                 }
             },
             "required": [
