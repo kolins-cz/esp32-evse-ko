@@ -13,6 +13,12 @@ uint32_t energy_meter_mock_consumption = 0;
 uint64_t energy_meter_mock_total_consumption = 1000;
 
 bool energy_meter_three_phases = true;
+bool energy_meter_mock_error = false;
+
+bool energy_meter_is_error(void)
+{
+    return energy_meter_mock_error;
+}
 
 void energy_meter_init(void)
 {}

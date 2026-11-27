@@ -26,6 +26,7 @@ TEST_SETUP(evse)
     energy_meter_mock_power = 0;
     energy_meter_mock_charging_time = 0;
     energy_meter_mock_consumption = 0;
+    energy_meter_mock_error = false;
 
     evse_process();
 
@@ -1007,6 +1008,60 @@ TEST(evse, under_power_limit_change)
     TEST_ASSERT_TRUE(ac_relay_mock_state);
 }
 
+TEST(evse, under_power_limit_meter_error)
+{
+    evse_set_under_power_limit(5000);
+
+    /**
+     * EV connect and charge above the limit
+     * A -> C2
+     */
+    ev_connect_sequence();
+
+    pilot_mock_up_voltage = PILOT_VOLTAGE_6;
+    pilot_mock_down_voltage_n12 = true;
+    evse_process();
+
+    energy_meter_mock_power = 8000;
+    evse_process();
+
+    /**
+     * Meter stops answering, power reads zero, limit not applied
+     * C2
+     */
+    energy_meter_mock_power = 0;
+    energy_meter_mock_error = true;
+    evse_process();
+
+    vTaskStepTick(pdMS_TO_TICKS(61000));
+    evse_process();
+
+    TEST_ASSERT_EQUAL(EVSE_STATE_C2, evse_get_state());
+    TEST_ASSERT_EQUAL(0, evse_get_error());
+    TEST_ASSERT_TRUE(ac_relay_mock_state);
+
+    /**
+     * Meter answers again with power under the limit, timer start from zero
+     * C2
+     */
+    energy_meter_mock_error = false;
+    evse_process();
+
+    vTaskStepTick(pdMS_TO_TICKS(59000));
+    evse_process();
+
+    TEST_ASSERT_EQUAL(EVSE_STATE_C2, evse_get_state());
+
+    /**
+     * After 1min react
+     * C2 -> C1
+     */
+    vTaskStepTick(pdMS_TO_TICKS(2000));
+    evse_process();
+
+    TEST_ASSERT_EQUAL(EVSE_STATE_C1, evse_get_state());
+}
+
 TEST_GROUP_RUNNER(evse)
 {
     RUN_TEST_CASE(evse, ev_end_charging);
@@ -1024,4 +1079,5 @@ TEST_GROUP_RUNNER(evse)
     RUN_TEST_CASE(evse, under_power_limit_never_above);
     RUN_TEST_CASE(evse, under_power_limit_resume);
     RUN_TEST_CASE(evse, under_power_limit_change);
+    RUN_TEST_CASE(evse, under_power_limit_meter_error);
 }

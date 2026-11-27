@@ -872,7 +872,10 @@ cJSON* http_json_get_board_config(void)
 
     const char* energy_meter = "none";
     bool energy_meter_three_phases = false;
-    if (board_cfg_is_energy_meter_cur(board_config)) {
+    if (board_cfg_is_energy_meter_external(board_config)) {
+        energy_meter = "external";
+        energy_meter_three_phases = true;
+    } else if (board_cfg_is_energy_meter_cur(board_config)) {
         if (board_cfg_is_energy_meter_vlt(board_config)) {
             energy_meter = "cur_vlt";
             energy_meter_three_phases = board_cfg_is_energy_meter_cur_3p(board_config) && board_cfg_is_energy_meter_vlt_3p(board_config);

@@ -1,7 +1,9 @@
 
 #include "board_config_parser.h"
 
+#include <errno.h>
 #include <esp_log.h>
+#include <stdlib.h>
 
 #include "yaml.h"
 
@@ -106,17 +108,69 @@ typedef enum {
     KEY_OTA,
     KEY_CHANNELS,
     KEY_PATH,
+    KEY_EXTERNAL,
+    KEY_MODEL,
+    KEY_SERIAL_PORT,
+    KEY_ADDRESS,
+    KEY_BAUD_RATE,
+    KEY_PARITY,
+    KEY_POLL_INTERVAL,
+    KEY_RESPONSE_TIMEOUT,
+    KEY_STALE_TIMEOUT,
     //
     KEY_MAX,
 } key_t;
 
 // string values of key_t, must match key_t order
 static const char* keys[] = {
-    "deviceName", "leds",        "charging", "error",         "wifi",           "button",       "acRelay",  "pilot",       "proximity",
-    "socketLock", "rcm",         "aux",      "inputs",        "outputs",        "analogInputs", "gpio",     "gpios",       "name",
-    "adcChannel", "adcChannels", "levels",   "detectionGpio", "detectionDelay", "minBreakTime", "testGpio", "energyMeter", "current",
-    "voltage",    "scale",       "serials",  "type",          "rxdGpio",        "txdGpio",      "rtsGpio",  "onewire",     "temperatureSensor",
-    "ota",        "channels",    "path",
+    "deviceName",
+    "leds",
+    "charging",
+    "error",
+    "wifi",
+    "button",
+    "acRelay",
+    "pilot",
+    "proximity",
+    "socketLock",
+    "rcm",
+    "aux",
+    "inputs",
+    "outputs",
+    "analogInputs",
+    "gpio",
+    "gpios",
+    "name",
+    "adcChannel",
+    "adcChannels",
+    "levels",
+    "detectionGpio",
+    "detectionDelay",
+    "minBreakTime",
+    "testGpio",
+    "energyMeter",
+    "current",
+    "voltage",
+    "scale",
+    "serials",
+    "type",
+    "rxdGpio",
+    "txdGpio",
+    "rtsGpio",
+    "onewire",
+    "temperatureSensor",
+    "ota",
+    "channels",
+    "path",
+    "external",
+    "model",
+    "serialPort",
+    "address",
+    "baudRate",
+    "parity",
+    "pollInterval",
+    "responseTimeout",
+    "staleTimeout",
 };
 
 static key_t get_key(const char* key)
@@ -125,6 +179,61 @@ static key_t get_key(const char* key)
         if (!strcmp(key, keys[i])) return i;
     }
     return KEY_NONE;
+}
+
+static bool set_external_meter_value(board_cfg_external_energy_meter_t* config, key_t key, const char* value)
+{
+    if (key == KEY_MODEL) {
+        if (strcmp(value, "inepro-pro380-mod")) return false;
+        config->model = BOARD_CFG_ENERGY_METER_MODEL_INEPRO_PRO380_MOD;
+        return true;
+    }
+    if (key == KEY_PARITY) {
+        if (!strcmp(value, "none"))
+            config->parity = BOARD_CFG_SERIAL_PARITY_NONE;
+        else if (!strcmp(value, "even"))
+            config->parity = BOARD_CFG_SERIAL_PARITY_EVEN;
+        else if (!strcmp(value, "odd"))
+            config->parity = BOARD_CFG_SERIAL_PARITY_ODD;
+        else
+            return false;
+        return true;
+    }
+
+    char* end;
+    errno = 0;
+    long number = strtol(value, &end, 10);
+    if (errno || end == value || *end != '\0' || number < 0) return false;
+
+    switch (key) {
+    case KEY_SERIAL_PORT:
+        if (number >= BOARD_CFG_SERIAL_COUNT) return false;
+        config->serial_port = number;
+        break;
+    case KEY_ADDRESS:
+        if (number < 1 || number > 247) return false;
+        config->address = number;
+        break;
+    case KEY_BAUD_RATE:
+        if (number < 300 || number > 115200) return false;
+        config->baud_rate = number;
+        break;
+    case KEY_POLL_INTERVAL:
+        if (number < 100 || number > 10000) return false;
+        config->poll_interval = number;
+        break;
+    case KEY_RESPONSE_TIMEOUT:
+        if (number < 50 || number > 2000) return false;
+        config->response_timeout = number;
+        break;
+    case KEY_STALE_TIMEOUT:
+        if (number < 1000 || number > 60000) return false;
+        config->stale_timeout = number;
+        break;
+    default:
+        return false;
+    }
+    return true;
 }
 
 static bool set_key_value(board_cfg_t* config, const key_t* key, const int* seq_idx, const char* value)
@@ -193,6 +302,8 @@ static bool set_key_value(board_cfg_t* config, const key_t* key, const int* seq_
         break;
     case KEY_ENERGY_METER:
         switch (key[1]) {
+        case KEY_EXTERNAL:
+            return set_external_meter_value(&config->energy_meter.external, key[2], value);
         case KEY_CURRENT:
             switch (key[2]) {
                 CASE_SET_SEQ_VALUE(KEY_ADC_CHANNELS, energy_meter.cur_adc_channel[seq_idx[2]], str_to_gpio, seq_idx[2] < BOARD_CFG_ENERGY_METER_ADC_CHANNEL_MAX);
@@ -299,6 +410,12 @@ static void empty_config(board_cfg_t* config)
     config->rcm.gpio = -1;
     config->rcm.test_gpio = -1;
     config->onewire.gpio = -1;
+    config->energy_meter.external.serial_port = -1;
+    config->energy_meter.external.baud_rate = 9600;
+    config->energy_meter.external.parity = BOARD_CFG_SERIAL_PARITY_EVEN;
+    config->energy_meter.external.poll_interval = 1000;
+    config->energy_meter.external.response_timeout = 300;
+    config->energy_meter.external.stale_timeout = 5000;
 
     for (int i = 0; i < BOARD_CFG_ENERGY_METER_ADC_CHANNEL_MAX; i++) {
         config->energy_meter.cur_adc_channel[i] = -1;
@@ -321,6 +438,39 @@ static void empty_config(board_cfg_t* config)
     for (int i = 0; i < BOARD_CFG_OTA_CHANNEL_COUNT; i++) {
         config->ota.channels[i].name[0] = '\0';
         config->ota.channels[i].path = NULL;
+    }
+}
+
+// returns NULL when the external meter block is usable, otherwise what is wrong with it
+static const char* external_meter_problem(const board_cfg_t* config)
+{
+    const board_cfg_external_energy_meter_t* meter = &config->energy_meter.external;
+    if (meter->model == BOARD_CFG_ENERGY_METER_MODEL_NONE || meter->serial_port < 0 || !meter->address) return "model, serialPort and address are required";
+    const board_cfg_serial_t* serial = &config->serials[meter->serial_port];
+    if (serial->type != BOARD_CFG_SERIAL_TYPE_RS485 || serial->rxd_gpio < 0 || serial->txd_gpio < 0 || serial->rts_gpio < 0) {
+        return "serialPort must be an rs485 serial with rxdGpio, txdGpio and rtsGpio";
+    }
+#ifdef CONFIG_ESP_CONSOLE_UART
+    if (meter->serial_port == CONFIG_ESP_CONSOLE_UART_NUM) return "serialPort is the console UART";
+#endif
+    if (meter->stale_timeout <= meter->poll_interval + 2 * meter->response_timeout + 200) return "staleTimeout must exceed pollInterval + 2 * responseTimeout + 200";
+    return NULL;
+}
+
+static void apply_external_meter(board_cfg_t* config)
+{
+    const char* problem = external_meter_problem(config);
+    if (problem) {
+        ESP_LOGE(TAG, "External energy meter ignored: %s", problem);
+        config->energy_meter.external.model = BOARD_CFG_ENERGY_METER_MODEL_NONE;
+        return;
+    }
+    if (board_cfg_is_energy_meter_cur((*config)) || board_cfg_is_energy_meter_vlt((*config))) {
+        ESP_LOGW(TAG, "External energy meter configured, current/voltage ignored");
+        for (int i = 0; i < BOARD_CFG_ENERGY_METER_ADC_CHANNEL_MAX; i++) {
+            config->energy_meter.cur_adc_channel[i] = -1;
+            config->energy_meter.vlt_adc_channel[i] = -1;
+        }
     }
 }
 
@@ -347,6 +497,7 @@ esp_err_t board_config_parse_file(FILE* src, board_cfg_t* board_cfg)
         key[i] = KEY_NONE;
     }
     bool done = false;
+    bool external_meter = false;
 
     while (!done) {
         if (!yaml_parser_parse(&parser, &event)) {
@@ -360,6 +511,7 @@ esp_err_t board_config_parse_file(FILE* src, board_cfg_t* board_cfg)
                 const char* value = (char*)event.data.scalar.value;
                 if (key[level] == KEY_NONE) {
                     key[level] = get_key(value);
+                    if (level == 1 && key[0] == KEY_ENERGY_METER && key[level] == KEY_EXTERNAL) external_meter = true;
                     key_mark = parser.mark;
                     if (key[level] == KEY_NONE) {
                         key[level] = KEY_INVALID;
@@ -414,6 +566,8 @@ esp_err_t board_config_parse_file(FILE* src, board_cfg_t* board_cfg)
     }
 
     yaml_parser_delete(&parser);
+
+    if (external_meter) apply_external_meter(board_cfg);
 
     return ESP_OK;
 

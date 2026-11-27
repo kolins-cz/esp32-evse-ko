@@ -31,5 +31,6 @@ extern uint32_t energy_meter_mock_charging_time;
 extern uint32_t energy_meter_mock_consumption;
 
 extern uint64_t energy_meter_mock_total_consumption;
+extern bool energy_meter_mock_error;
 
 #endif /* PERIPHERALS_MOCK_H_ */

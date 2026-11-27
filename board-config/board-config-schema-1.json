@@ -140,12 +140,32 @@
                 },
                 "voltage": {
                     "$ref": "#/definitions/EnergyMeterCurrentVoltage"
+                },
+                "external": {
+                    "$ref": "#/definitions/ExternalEnergyMeter"
                 }
             },
-            "required": [
-                "current"
+            "oneOf": [
+                { "required": ["current"], "not": { "required": ["external"] } },
+                { "required": ["external"], "not": { "anyOf": [{ "required": ["current"] }, { "required": ["voltage"] }] } }
             ],
             "title": "EnergyMeter"
+        },
+        "ExternalEnergyMeter": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "model": { "type": "string", "enum": ["inepro-pro380-mod"] },
+                "serialPort": { "type": "integer", "minimum": 0, "maximum": 2, "description": "Zero-based index into serials; must reference an RS485 port not used by the console" },
+                "address": { "type": "integer", "minimum": 1, "maximum": 247 },
+                "baudRate": { "type": "integer", "minimum": 300, "maximum": 115200, "default": 9600 },
+                "parity": { "type": "string", "enum": ["none", "even", "odd"], "default": "even" },
+                "pollInterval": { "type": "integer", "minimum": 100, "maximum": 10000, "default": 1000, "description": "Delay between polls in milliseconds" },
+                "responseTimeout": { "type": "integer", "minimum": 50, "maximum": 2000, "default": 300, "description": "Timeout per request in milliseconds" },
+                "staleTimeout": { "type": "integer", "minimum": 1000, "maximum": 60000, "default": 5000, "description": "Maximum age of a complete reading in milliseconds; must exceed pollInterval + 2 * responseTimeout + 200" }
+            },
+            "required": ["model", "serialPort", "address"],
+            "title": "ExternalEnergyMeter"
         },
         "EnergyMeterCurrentVoltage": {
             "type": "object",

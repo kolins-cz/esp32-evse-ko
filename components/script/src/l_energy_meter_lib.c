@@ -135,5 +135,8 @@ int luaopen_energy_meter(lua_State* L)
     lua_pushinteger(L, ENERGY_METER_MODE_CUR_VLT);
     lua_setfield(L, -2, "MODECURVLT");
 
+    lua_pushinteger(L, ENERGY_METER_MODE_EXTERNAL);
+    lua_setfield(L, -2, "MODEEXTERNAL");
+
     return 1;
 }

@@ -11,6 +11,7 @@
 
 #include "at_task.h"
 #include "board_config.h"
+#include "energy_meter_modbus.h"
 #include "logger_task.h"
 #include "modbus_rtu_task.h"
 #include "nextion_task.h"
@@ -67,9 +68,21 @@ serial_mode_conf_t serial_mode_configs[] = {
         .rx_buffer_size = 256,
         .tx_buffer_size = 0,
     },
+    {
+        .name = SERIAL_MODE_ENERGY_METER_NAME,
+        .start = NULL,
+        .stop = energy_meter_modbus_stop,
+        .rx_buffer_size = 256,
+        .tx_buffer_size = 0,
+    },
 };
 
 serial_task_t serial_tasks[UART_NUM_MAX];
+
+static bool is_energy_meter_port(uart_port_t port)
+{
+    return board_cfg_is_energy_meter_external(board_config) && port == board_config.energy_meter.external.serial_port;
+}
 
 uart_port_t serial_port_find(const char* mode_name)
 {
@@ -160,7 +173,10 @@ static esp_err_t serial_start(uart_port_t port, uint32_t baud_rate, uart_word_le
             return ESP_ERR_NOT_FOUND;
         }
 
-        if (serial_tasks[port].mode->start) {
+        if (is_energy_meter_port(port)) {
+            serial_tasks[port].task = energy_meter_modbus_start(port);
+            if (!serial_tasks[port].task) return ESP_ERR_NO_MEM;
+        } else if (serial_tasks[port].mode->start) {
             serial_tasks[port].task = serial_tasks[port].mode->start(serial_tasks[port].fd);
         } else {
             serial_tasks[port].task = NULL;
@@ -219,6 +235,7 @@ void serial_init(void)
                 mode_name[0] = '\0';
             nvs_get_str(nvs, key, mode_name, &mode_name_len);
             serial_tasks[port].mode = mode_config_find(mode_name);
+            if (is_energy_meter_port(port)) serial_tasks[port].mode = mode_config_find(SERIAL_MODE_ENERGY_METER_NAME);
 
             int baud_rate = serial_get_baud_rate(port);
             uart_word_length_t data_bits = serial_get_data_bits(port);
@@ -237,6 +254,7 @@ const char* serial_get_mode(uart_port_t port)
 
 int serial_get_baud_rate(uart_port_t port)
 {
+    if (is_energy_meter_port(port)) return board_config.energy_meter.external.baud_rate;
     int32_t value = 115200;
     char key[12];
     snprintf(key, sizeof(key), NVS_BAUD_RATE, port);
@@ -246,6 +264,7 @@ int serial_get_baud_rate(uart_port_t port)
 
 uart_word_length_t serial_get_data_bits(uart_port_t port)
 {
+    if (is_energy_meter_port(port)) return UART_DATA_8_BITS;
     uint8_t value = UART_DATA_8_BITS;
     char key[12];
     snprintf(key, sizeof(key), NVS_DATA_BITS, port);
@@ -255,6 +274,7 @@ uart_word_length_t serial_get_data_bits(uart_port_t port)
 
 uart_stop_bits_t serial_get_stop_bits(uart_port_t port)
 {
+    if (is_energy_meter_port(port)) return UART_STOP_BITS_1;
     uint8_t value = UART_STOP_BITS_1;
     char key[12];
     snprintf(key, sizeof(key), NVS_STOP_BITS, port);
@@ -264,6 +284,16 @@ uart_stop_bits_t serial_get_stop_bits(uart_port_t port)
 
 uart_parity_t serial_get_parity(uart_port_t port)
 {
+    if (is_energy_meter_port(port)) {
+        switch (board_config.energy_meter.external.parity) {
+        case BOARD_CFG_SERIAL_PARITY_EVEN:
+            return UART_PARITY_EVEN;
+        case BOARD_CFG_SERIAL_PARITY_ODD:
+            return UART_PARITY_ODD;
+        default:
+            return UART_PARITY_DISABLE;
+        }
+    }
     uint8_t value = UART_PARITY_DISABLE;
     char key[12];
     snprintf(key, sizeof(key), NVS_PARITY, port);
@@ -284,6 +314,17 @@ esp_err_t serial_set_config(uart_port_t port, const char* mode, int baud_rate, u
     }
 
     serial_mode_conf_t* mode_config = mode_config_find(mode);
+
+    bool meter_mode = mode_config && !strcmp(mode_config->name, SERIAL_MODE_ENERGY_METER_NAME);
+    if (is_energy_meter_port(port) || meter_mode) {
+        // clients write back every port, so the unchanged YAML settings must be accepted
+        if (is_energy_meter_port(port) && meter_mode && baud_rate == serial_get_baud_rate(port) && data_bits == serial_get_data_bits(port) &&
+            stop_bits == serial_get_stop_bits(port) && parity == serial_get_parity(port)) {
+            return ESP_OK;
+        }
+        ESP_LOGE(TAG, "External meter port is configured by board YAML");
+        return ESP_ERR_NOT_SUPPORTED;
+    }
 
     if (baud_rate < BAUD_RATE_MIN || baud_rate > BAUD_RATE_MAX) {
         ESP_LOGE(TAG, "Baud rate out of range");

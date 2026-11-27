@@ -13,8 +13,19 @@ typedef enum {
     ENERGY_METER_MODE_DUMMY,
     ENERGY_METER_MODE_CUR,
     ENERGY_METER_MODE_CUR_VLT,
+    ENERGY_METER_MODE_EXTERNAL,
     ENERGY_METER_MODE_MAX
 } energy_meter_mode_t;
+
+typedef struct {
+    float voltage[3];
+    float current[3];
+    uint16_t power;
+    double import_energy_wh;
+} energy_meter_reading_t;
+
+bool energy_meter_is_error(void);
+void energy_meter_update_external(const energy_meter_reading_t* reading);
 
 /**
  * @brief Initialize energy meter

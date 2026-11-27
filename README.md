@@ -13,6 +13,7 @@ J1772 EVSE firmware for ESP32 based devices.
  - Responsive web-interface
  - OTA update
  - Integrated energy meter
+ - External Modbus RTU energy meter
  - REST API
  - WebDAV
  - [Modbus](https://dzurikmiroslav.github.io/esp32-evse-docs/20-software/Modbus/) (RTU, TCP)

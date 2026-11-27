@@ -267,7 +267,8 @@ static void check_charging_limits()
 
         // armed only when the power was at or above the limit at least once in this session,
         // the session max power is compared with the current limit, so the limit can be changed during the session
-        if (under_power_limit > 0 && session_max_power >= under_power_limit && power < under_power_limit) {
+        // a meter without data reports zero power, which is unknown rather than low
+        if (under_power_limit > 0 && !energy_meter_is_error() && session_max_power >= under_power_limit && power < under_power_limit) {
             if (under_power_start_time == 0) {
                 under_power_start_time = xTaskGetTickCount();
             }

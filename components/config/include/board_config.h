@@ -26,6 +26,7 @@
 #define board_cfg_is_onewire(config)               (config.onewire.gpio != -1)
 #define board_cfg_is_energy_meter_cur(config)      (config.energy_meter.cur_adc_channel[BOARD_CFG_ENERGY_METER_ADC_CHANNEL_L1] != -1)
 #define board_cfg_is_energy_meter_vlt(config)      (config.energy_meter.vlt_adc_channel[BOARD_CFG_ENERGY_METER_ADC_CHANNEL_L1] != -1)
+#define board_cfg_is_energy_meter_external(config) (config.energy_meter.external.model != BOARD_CFG_ENERGY_METER_MODEL_NONE)
 #define board_cfg_is_energy_meter_cur_3p(config) \
     (config.energy_meter.cur_adc_channel[BOARD_CFG_ENERGY_METER_ADC_CHANNEL_L2] != -1 && config.energy_meter.cur_adc_channel[BOARD_CFG_ENERGY_METER_ADC_CHANNEL_L3] != -1)
 #define board_cfg_is_energy_meter_vlt_3p(config) \
@@ -96,6 +97,29 @@ typedef enum {
     BOARD_CFG_ENERGY_METER_ADC_CHANNEL_MAX
 } board_cfg_energy_meter_adc_channel_t;
 
+typedef enum {
+    BOARD_CFG_ENERGY_METER_MODEL_NONE,
+    BOARD_CFG_ENERGY_METER_MODEL_INEPRO_PRO380_MOD,
+    BOARD_CFG_ENERGY_METER_MODEL_MAX
+} board_cfg_energy_meter_model_t;
+
+typedef enum {
+    BOARD_CFG_SERIAL_PARITY_NONE,
+    BOARD_CFG_SERIAL_PARITY_EVEN,
+    BOARD_CFG_SERIAL_PARITY_ODD
+} board_cfg_serial_parity_t;
+
+typedef struct {
+    board_cfg_energy_meter_model_t model;
+    int8_t serial_port;
+    uint8_t address;
+    uint32_t baud_rate;
+    board_cfg_serial_parity_t parity;
+    uint16_t poll_interval;
+    uint16_t response_timeout;
+    uint16_t stale_timeout;
+} board_cfg_external_energy_meter_t;
+
 typedef struct {
     char device_name[BOARD_CFG_DEVICE_NAME_SIZE];
 
@@ -142,6 +166,7 @@ typedef struct {
 
         int8_t vlt_adc_channel[BOARD_CFG_ENERGY_METER_ADC_CHANNEL_MAX];
         float vlt_scale;
+        board_cfg_external_energy_meter_t external;
     } energy_meter;
 
     struct aux_s {
